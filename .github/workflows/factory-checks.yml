@@ -1,0 +1,120 @@
+# Written by the open-source factory (npm run review / verify): never part of a PR.
+name: factory-checks
+on:
+  push:
+    branches: ['factory-checks/**']
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      FC_BASE: 9263795d37494d0be469332a4df8ecf12cea0589
+      FC_BASE_BRANCH: "main"
+      FC_BODY: "IyMjIENvbnRyaWJ1dG9yIGNoZWNrbGlzdAoKLSBbeF0gVGhpcyBwdWxsIHJlcXVlc3QgaXMgb24gYSBbc2VwYXJhdGUgYnJhbmNoXShodHRwczovL2RvY3MuZ2l0aHViLmNvbS9lbi9nZXQtc3RhcnRlZC9xdWlja3N0YXJ0L2dpdGh1Yi1mbG93KSBhbmQgbm90IHRoZSBtYWluIGJyYW5jaAotIFt4XSBJIGhhdmUgcnVuIHRoZSB0ZXN0cyBmb3IgdGhlIGJhY2tlbmQgYW5kIGZyb250ZW5kIGRlcGVuZGluZyBvbiB3aGF0J3MgbmVlZGVkIGZvciBteSBjaGFuZ2VzIGFzIGRlc2NyaWJlZCBpbiB0aGUgW3Rlc3Rpbmcgc2VjdGlvbiBvZiB0aGUgY29udHJpYnV0aW5nIGd1aWRlXShodHRwczovL2dpdGh1Yi5jb20vYWN0aXZpc3Qtb3JnL2FjdGl2aXN0L2Jsb2IvbWFpbi9DT05UUklCVVRJTkcubWQjdGVzdGluZykKCi0tLQoKIyMjIERlc2NyaXB0aW9uCgpVcGRhdGVzIHRoZSBiYWNrZW5kIGRldmVsb3BtZW50IGRlcGVuZGVuY3kgcHJlayBmcm9tIDAuNi4wIHRvIDAuNi4xLiBDb250cmlidXRvcnMgdXNpbmcgdGhlIGxvY2tlZCBiYWNrZW5kIGVudmlyb25tZW50IGdldCB0aGUgdXBkYXRlZCBob29rIHJ1bm5lci4KCiMjIyMgQXBwcm9hY2gKClJhaXNlZCB0aGUgbWluaW11bSB2ZXJzaW9uIGluIGBiYWNrZW5kL3B5cHJvamVjdC50b21sYCBhbmQgcmVnZW5lcmF0ZWQgYGJhY2tlbmQvdXYubG9ja2AgZm9yIHByZWsgb25seS4gVGhpcyBrZWVwcyB0aGUgZGVjbGFyZWQgcmVxdWlyZW1lbnQgYW5kIGZyb3plbiBpbnN0YWxsYXRpb24gYWxpZ25lZCB3aXRob3V0IGNoYW5naW5nIGluZGl2aWR1YWwgaG9vayByZXZpc2lvbnMuCgpWZXJpZmllZCB0aGUgbG9ja2ZpbGUgd2l0aCBgdXYgbG9jayAtLWNoZWNrYCwgY29uZmlybWVkIHRoZSBpbnN0YWxsZWQgZXhlY3V0YWJsZSByZXBvcnRzIDAuNi4xIGFuZCB2YWxpZGF0ZWQgYC5wcmUtY29tbWl0LWNvbmZpZy55YW1sYCB3aXRoIHByZWsuCgpUaGUgVHlwZVNjcmlwdCBjYXAgcmVtYWlucyBpbiBwbGFjZSBiZWNhdXNlIHRoZSBjdXJyZW50IGBAdHlwZXNjcmlwdC1lc2xpbnQvZXNsaW50LXBsdWdpbmAgcmVxdWlyZXMgVHlwZVNjcmlwdCBiZWxvdyA2LjEgYW5kIGBAdm9sYXIvbGFuZ3VhZ2Utc2VydmljZWAgcmVxdWlyZXMgYmVsb3cgNy4KCiMjIyBSZWxhdGVkIGlzc3VlCgotICMyNTU1"
+      NX_DAEMON: 'false'
+    steps:
+      - name: machine
+        run: df -h / || true; nproc; free -g || true
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+      - name: the tree to verify
+        run: |
+          git checkout --detach HEAD^
+          git update-ref "refs/remotes/origin/$FC_BASE_BRANCH" "$FC_BASE"
+          git symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$FC_BASE_BRANCH"
+          echo "tree $(git rev-parse 'HEAD^{tree}') on $(git merge-base HEAD "origin/$FC_BASE_BRANCH")"
+          mkdir -p "$RUNNER_TEMP/fc/res"
+          if [ -n "$FC_BODY" ]; then echo "$FC_BODY" | base64 -d > "$RUNNER_TEMP/fc/pr-body.md"; echo "PR_BODY_FILE=$RUNNER_TEMP/fc/pr-body.md" >> "$GITHUB_ENV"; fi
+          cat > "$RUNNER_TEMP/fc/run.sh" <<'FACTORY_EOF'
+          i=$1
+          r="$RUNNER_TEMP/fc/res"
+          echo "$FC_NAME" | base64 -d > "$r/$i.name"
+          echo "$FC_CMD" | base64 -d > "$RUNNER_TEMP/fc/cmd-$i.sh"
+          echo "$ $(cat "$RUNNER_TEMP/fc/cmd-$i.sh")"
+          s=$(date +%s)
+          bash "$RUNNER_TEMP/fc/cmd-$i.sh" 2>&1 | tee "$r/$i.out"
+          c=${PIPESTATUS[0]}
+          echo "$c" > "$r/$i.code"
+          if [ "$c" -ne 0 ]; then
+            echo "::warning::$(cat "$r/$i.name") failed (exit $c); running it once more"
+            bash "$RUNNER_TEMP/fc/cmd-$i.sh" 2>&1 | tee "$r/$i.rerun.out"
+            echo "${PIPESTATUS[0]}" > "$r/$i.rerun.code"
+          fi
+          echo $(( $(date +%s) - s )) > "$r/$i.seconds"
+          exit 0
+          FACTORY_EOF
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: package managers
+        run: corepack enable || true
+      - name: "check 1: install"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 185
+        env:
+          FC_NAME: aW5zdGFsbA==
+          FC_CMD: KGNkIGJhY2tlbmQgJiYgdXYgc3luYyAtLWFsbC1leHRyYXMpICYmIChjZCBmcm9udGVuZCAmJiBjb3JlcGFjayBlbmFibGUgJiYgeWFybiBpbnN0YWxsIC0taW1tdXRhYmxlKQ==
+        run: bash "$RUNNER_TEMP/fc/run.sh" 0
+      - name: "check 2: backend-format"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 185
+        env:
+          FC_NAME: YmFja2VuZC1mb3JtYXQ=
+          FC_CMD: dXYgcnVuIC0tcHJvamVjdCAuL2JhY2tlbmQgcnVmZiBmb3JtYXQgLi9iYWNrZW5k
+        run: bash "$RUNNER_TEMP/fc/run.sh" 1
+      - name: "check 3: backend-lint"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 185
+        env:
+          FC_NAME: YmFja2VuZC1saW50
+          FC_CMD: dXYgcnVuIC0tcHJvamVjdCAuL2JhY2tlbmQgcnVmZiBjaGVjayAuL2JhY2tlbmQ=
+        run: bash "$RUNNER_TEMP/fc/run.sh" 2
+      - name: "check 4: backend-typecheck"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 185
+        env:
+          FC_NAME: YmFja2VuZC10eXBlY2hlY2s=
+          FC_CMD: dXYgcnVuIC0tcHJvamVjdCAuL2JhY2tlbmQgbXlweSAuL2JhY2tlbmQgLS1jb25maWctZmlsZSAuL2JhY2tlbmQvcHlwcm9qZWN0LnRvbWw=
+        run: bash "$RUNNER_TEMP/fc/run.sh" 3
+      - name: "check 5: frontend-format"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 185
+        env:
+          FC_NAME: ZnJvbnRlbmQtZm9ybWF0
+          FC_CMD: Y2QgZnJvbnRlbmQgJiYgeWFybiBmb3JtYXQ=
+        run: bash "$RUNNER_TEMP/fc/run.sh" 4
+      - name: "check 6: frontend-lint"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 185
+        env:
+          FC_NAME: ZnJvbnRlbmQtbGludA==
+          FC_CMD: Y2QgZnJvbnRlbmQgJiYgeWFybiBsaW50
+        run: bash "$RUNNER_TEMP/fc/run.sh" 5
+      - name: "check 7: frontend-typecheck"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 185
+        env:
+          FC_NAME: ZnJvbnRlbmQtdHlwZWNoZWNr
+          FC_CMD: Y2QgZnJvbnRlbmQgJiYgeWFybiBwb3N0aW5zdGFsbCAmJiB5YXJuIHR5cGVjaGVjaw==
+        run: bash "$RUNNER_TEMP/fc/run.sh" 6
+      - name: "check 8: pre-commit-hooks"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 185
+        env:
+          FC_NAME: cHJlLWNvbW1pdC1ob29rcw==
+          FC_CMD: dXYgcnVuIC0tcHJvamVjdCAuL2JhY2tlbmQgcHJlayBydW4gLS1hbGwtZmlsZXM=
+        run: bash "$RUNNER_TEMP/fc/run.sh" 7
+      - name: results
+        if: always()
+        run: |
+          df -h / || true
+          cd "$RUNNER_TEMP/fc/res" && for f in *.out; do [ -f "$f" ] && tail -c 200000 "$f" > "$f.tail" && mv "$f.tail" "$f"; done; ls -la
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: factory-checks-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fc/res
+          retention-days: 7
